@@ -10,6 +10,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "la.h"
+#include "scene.h"
 
 typedef struct {
     Vec3f o, v; // origin and direction(v) of the ray;
@@ -17,41 +18,15 @@ typedef struct {
 } Ray;
 
 typedef struct {
-    Vec3f origin, look_at; // look_at = (0, 0, 1);
-} Camera;
-
-typedef struct {
-    Uint32 color;
-    Vec3f      s; // location of Sphere;
-    float radius;
-    int specular;
-    float reflectivity;
-} Sphere;
-
-typedef enum {
-    LIGHT_AMBIENT,
-    LIGHT_POINT,
-    LIGHT_DIRECTIONAL,
-} LightType;
-
-typedef struct {
-    LightType      type;
-    float     intensity;
-    union {
-        Vec3f  position; // LIGHT_POINT;
-        Vec3f direction; // LIGHT_DIRECTIONAL;
-    };
-} Light;
-
-typedef struct {
     SDL_Window              *window;
     SDL_Renderer          *renderer;
     SDL_Texture            *texture;
     Uint32                  *buffer;
+    const Scene              *scene;
     Camera                   camera;
-    Sphere                 *spheres;
+    const Sphere           *spheres;
     int               spheres_count;
-    Light                   *lights;
+    const Light             *lights;
     int                 light_count;
     int window_width, window_height;
     bool                      dirty;
@@ -76,7 +51,7 @@ void *scp(void *ptr) {
 }
 
 [[nodiscard]] SDL_Window *rt_create_sdl_window() {
-    const char *title    = "ray_tracing";
+    const char *title    = "tinyRT";
     constexpr int width  = 800;
     constexpr int height = 600;
     constexpr SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -112,47 +87,12 @@ float rt_intersect_sphere(const Sphere *sphere, Vec3f origin, Vec3f dir) {
 }
 
 bool rt_init_scene(Application *app) {
-    app->spheres_count = 4;
-    Sphere *spheres = calloc(app->spheres_count, sizeof(*spheres));
-    if (!spheres) return false;
-    app->spheres = spheres;
-    app->spheres[0] = (Sphere) {
-        .color  = 0xFF00FF00,
-        .radius = 1.8f,
-        .s      = { .x = -3.6f, .y = 0.0f, .z = 4.5f },
-        .specular = 50,
-    };
-    app->spheres[1] = (Sphere) {
-        .color  = 0xFF00FF00,
-        .radius = 1.8f,
-        .s      = { .x =  3.8f, .y =  0.5f, .z = 4.5f },
-        .specular = 70,
-        .reflectivity = 0.2f,
-    };
-    app->spheres[2] = (Sphere) {
-        .color  = 0xFF0000FF,
-        .radius = 1.5f,
-        .s      = { .x =  0.0f, .y = -1.2f, .z = 2.5f },
-        .specular = 56,
-        .reflectivity = 0.2f,
-    };
-    app->spheres[3] = (Sphere) {
-        .color  = 0xFF00FFFF,
-        .radius = 1000.0f,
-        .s      = { .x = 0.0f, .y = -1001.0f, .z = 0.0f },
-        .specular = 10,
-        .reflectivity = 0.3f,
-    };
-    app->camera = (Camera) {
-        .origin  = { .x = 0.0f, .y = 0.0f, .z = 0.0f },
-        .look_at = { .x = 0.0f, .y = 0.0f, .z = 1.0f },
-    };
-    app->light_count = 3;
-    Light *lights = calloc(app->light_count, sizeof(*lights));
-    if (lights) { app->lights = lights; } else { return false;}
-    app->lights[0] = (Light) { .type = LIGHT_AMBIENT,     .intensity = 0.2f };
-    app->lights[1] = (Light) { .type = LIGHT_POINT,       .intensity = 0.6f, .position  = { .x = 2.0f, .y = 1.0f, .z = 1.0f} };
-    app->lights[2] = (Light) { .type = LIGHT_DIRECTIONAL, .intensity = 0.2f, .direction = { .x = 1.0f, .y = 4.0f, .z = 4.0f} };
+    app->scene = rt_get_scene();
+    app->camera = app->scene->camera;
+    app->spheres = app->scene->spheres;
+    app->spheres_count = app->scene->spheres_count;
+    app->lights = app->scene->lights;
+    app->light_count = app->scene->light_count;
     return true;
 }
 
@@ -161,7 +101,7 @@ void rt_compute_lighting
     *out_diffuse = 0.0f; *out_specular = 0.0f;
     Vec3f shadow_origin = la_vec3f_add(P, la_vec3f_scale(N, 0.001f));
     for (int k = 0; k < app->light_count; ++k) {
-        Light *l = &app->lights[k]; // why use pointer? avoid copy struct;
+        Light *l = (Light *)&app->lights[k]; // why use pointer? avoid copy struct;
         if (l->type == LIGHT_AMBIENT) {
             *out_diffuse += l->intensity;
             continue;
@@ -305,7 +245,6 @@ void SDL_AppQuit(void *appstate, [[maybe_unused]] SDL_AppResult result) {
     Application *app = appstate;
     if (!app)          return;
     if (app->buffer)   free(app->buffer);
-    if (app->lights)   free(app->lights);
     if (app->texture)  SDL_DestroyTexture(app->texture);
     if (app->renderer) SDL_DestroyRenderer(app->renderer);
     if (app->window)   SDL_DestroyWindow(app->window);
