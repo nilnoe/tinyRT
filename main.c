@@ -1,0 +1,258 @@
+//std=c23
+#include <float.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define SDL_MAIN_USE_CALLBACKS 1
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include "la.h"
+
+typedef struct {
+    Vec3f o, v; // origin and direction(v) of the ray;
+    float    t;
+} Ray;
+
+typedef struct {
+    Vec3f origin, look_at; // look_at = (0, 0, 1);
+} Camera;
+
+typedef struct {
+    Uint32 color;
+    Vec3f      s; // location of Sphere;
+    float radius;
+} Sphere;
+
+typedef enum {
+    LIGHT_AMBIENT,
+    LIGHT_POINT,
+    LIGHT_DIRECTIONAL,
+} LightType;
+
+typedef struct {
+    LightType      type;
+    float     intensity;
+    union {
+        Vec3f  position; // LIGHT_POINT;
+        Vec3f direction; // LIGHT_DIRECTIONAL;
+    };
+} Light;
+
+typedef struct {
+    SDL_Window              *window;
+    SDL_Renderer          *renderer;
+    SDL_Texture            *texture;
+    Uint32                  *buffer;
+    Camera                   camera;
+    Sphere                 *spheres;
+    int               spheres_count;
+    Light                   *lights;
+    int                 light_count;
+    int window_width, window_height;
+    bool                      dirty;
+} Application;
+
+bool scc(bool code) {
+    //scc means sdl check code, remember only use in sdl functions, avoid redundancy;
+    if (!code) {
+        fprintf(stderr, "Error: %s\n", SDL_GetError());
+        return false;
+    }
+    return true;
+}
+
+void *scp(void *ptr) {
+    //scp means sdl check ptr, remember only use in sdl functions;
+    if (!ptr) {
+        fprintf(stderr, "Error: %s\n", SDL_GetError());
+        return nullptr;
+    }
+    return ptr;
+}
+
+[[nodiscard]] SDL_Window *rt_create_sdl_window() {
+    const char *title    = "ray_tracing";
+    constexpr int width  = 800;
+    constexpr int height = 600;
+    constexpr SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_Window *window   = scp(SDL_CreateWindow(title, width, height, flags));
+    return window;
+}
+
+bool rt_allocate_buffer(Application *app) {
+    if (!scc(SDL_GetWindowSizeInPixels(app->window, &app->window_width, &app->window_height))) {
+        printf("Fail to get window size in pixel!\n");
+        return false;
+    }
+    Uint32 *buffer = calloc(app->window_width * app->window_height, sizeof(Uint32));
+    if (!buffer) return false;
+    app->buffer = buffer;
+    return true;
+}
+
+float rt_intersect_sphere(const Sphere *sphere, Vec3f dir) {
+    float a     = la_vec3f_dot(dir, dir);
+    float b     = -2.0f * la_vec3f_dot(dir, sphere->s);
+    float c     = la_vec3f_dot(sphere->s, sphere->s) - sphere->radius * sphere->radius;
+    float delta = b * b - 4.0f * a * c;
+    if (delta < 0.0f) return -1.0f;
+    float sq = sqrtf(delta);
+    float t1 = (-b - sq) / (2.0f * a);
+    float t2 = (-b + sq) / (2.0f * a);
+    if (t2 < 1.0f) return -1.0f;
+    return (t1 >= 1.0f) ? t1 : t2;
+}
+
+bool rt_init_scene(Application *app) {
+    app->spheres_count = 4;
+    Sphere *spheres = calloc(app->spheres_count, sizeof(*spheres));
+    if (!spheres) return false;
+    app->spheres = spheres;
+    app->spheres[0] = (Sphere) {
+        .color  = 0xFF00FF00,
+        .radius = 1.8f,
+        .s      = { .x = -3.6f, .y = 0.0f, .z = 4.5f },
+    };
+    app->spheres[1] = (Sphere) {
+        .color  = 0xFF800080,
+        .radius = 1.8f,
+        .s      = { .x =  3.8f, .y =  0.5f, .z = 4.5f },
+    };
+    app->spheres[2] = (Sphere) {
+        .color  = 0xFF0000FF,
+        .radius = 1.5f,
+        .s      = { .x =  0.0f, .y = -1.2f, .z = 2.5f },
+    };
+    app->spheres[3] = (Sphere) {
+        .color  = 0xFF00FFFF,
+        .radius = 1000.0f,
+        .s      = { .x = 0.0f, .y = -1001.0f, .z = 0.0f },
+    };
+    app->camera = (Camera) {
+        .origin  = { .x = 0.0f, .y = 0.0f, .z = 0.0f },
+        .look_at = { .x = 0.0f, .y = 0.0f, .z = 1.0f },
+    };
+    return true;
+}
+
+bool rt_init_lights(Application *app) {
+    app->light_count = 3;
+    Light *lights = calloc(app->light_count, sizeof(*lights));
+    if (lights) { app->lights = lights; } else { return false;}
+    app->lights[0] = (Light) { .type = LIGHT_AMBIENT,     .intensity = 0.2f };
+    app->lights[1] = (Light) { .type = LIGHT_POINT,       .intensity = 0.6f, .position  = { .x = 2.0f, .y = 1.0f, .z = 0.0f} };
+    app->lights[2] = (Light) { .type = LIGHT_DIRECTIONAL, .intensity = 0.2f, .direction = { .x = 1.0f, .y = 4.0f, .z = 4.0f} };
+    return true;
+}
+
+float rt_compute_lighting(const Application *app, Vec3f P, Vec3f N) {
+    float i = 0.0f;
+    for (int k = 0; k < app->light_count; ++k) {
+        Light *l = &app->lights[k]; // why use pointer? avoid copy struct;
+        if (l->type == LIGHT_AMBIENT) {
+            i += l->intensity;
+            continue;
+        }
+        Vec3f L = (l->type == LIGHT_POINT)
+                ? la_vec3f_sub(l->position, P)
+                : l->direction;
+        L = la_vec3f_normalize(L);
+        float NdotL = la_vec3f_dot(N, L);
+        if (NdotL > 0.0f) i += l->intensity * NdotL;
+    }
+    return i;
+}
+
+Uint32 rt_shade(Uint32 abgr, float k) {
+    k = fminf(fmaxf(k, 0.0f), 1.0f);
+    Uint8 r = (Uint8)((abgr        & 0xFF) * k);
+    Uint8 g = (Uint8)(((abgr >> 8) & 0xFF) * k);
+    Uint8 b = (Uint8)(((abgr >> 16) & 0xFF) * k);
+    return 0xFF000000 | (b << 16) | (g << 8) | r;
+}
+
+Uint32 rt_render_pixel(const Application *app, int x, int y) {
+    float aspect = (float)app->window_width / app->window_height;
+    float u      = ((x + 0.5f)              / app->window_width  * 2.0f - 1.0f) * aspect;
+    float v      = 1.0f - (y + 0.5f)        / app->window_height * 2.0f;
+    Ray ray = { .o = app->camera.origin, .v = { .x = u, .y = v, .z = 1.0f } };
+    ray.t = FLT_MAX; int target = INT_MAX;
+    for (int j = 0; j < app->spheres_count; ++j) {
+        float t = rt_intersect_sphere(&app->spheres[j], ray.v);
+        if (t > 0.0f && t < ray.t) { ray.t = t; target = j; }
+    }
+    if (target == INT_MAX) return 0xFF584D39;
+    Vec3f P = la_vec3f_scale(ray.v, ray.t);
+    Vec3f N = la_vec3f_normalize(la_vec3f_sub(P, app->spheres[target].s));
+    float i = rt_compute_lighting(app, P, N);
+    return rt_shade(app->spheres[target].color, i);
+}
+
+void rt_draw_in_canvas(Application *app) {
+    for (int h = 0; h < app->window_height; ++h) {
+        for (int w = 0; w < app->window_width; ++w) {
+            app->buffer[w + h * app->window_width] = rt_render_pixel(app, w, h);
+        }
+    }
+}
+
+SDL_AppResult SDL_AppInit
+(void **appstate, [[maybe_unused]] int argc, [[maybe_unused]] char *argv[]) {
+    Application *app    = calloc(1, sizeof(*app));
+    *appstate           = app;
+    if (! app)                                              return SDL_APP_FAILURE;
+    if (! scc(      SDL_Init(SDL_INIT_VIDEO))) return SDL_APP_FAILURE;
+    if (!(app->window   = rt_create_sdl_window()))          return SDL_APP_FAILURE;
+    if (!(app->renderer = scp(SDL_CreateRenderer(app->window, nullptr)))) return SDL_APP_FAILURE;
+    if (! scc(      SDL_SetRenderVSync(app->renderer, 1))) { printf("vsync is not enabled\n"); }
+    if (! rt_allocate_buffer(app))                          return SDL_APP_FAILURE;
+    if (! rt_init_scene(app))                               return SDL_APP_FAILURE;
+    if (!(rt_init_lights(app)))                             return SDL_APP_FAILURE;
+    if (!(app->texture  = scp(SDL_CreateTexture(app->renderer,
+                        SDL_PIXELFORMAT_ABGR8888,
+                        SDL_TEXTUREACCESS_STREAMING,
+                        app->window_width, app->window_height)))) {
+          return SDL_APP_FAILURE;
+    }
+    //remember to turn off below in right time;
+    scc(SDL_SetTextureBlendMode(app->texture, SDL_BLENDMODE_NONE));
+    scc(SDL_SetRenderDrawColor(app->renderer, 112, 128, 146, 255));
+    app->dirty = true;
+    printf("Ok\n");
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppIterate(void *appstate) {
+    Application *app = appstate;
+    if (app->dirty) {
+        scc(SDL_RenderClear(app->renderer));
+        rt_draw_in_canvas(app);
+        scc(SDL_UpdateTexture(app->texture, nullptr,
+                app->buffer, app->window_width * sizeof(Uint32)));
+        scc(SDL_RenderTexture(app->renderer, app->texture, nullptr, nullptr));
+        scc(SDL_RenderPresent(app->renderer));
+        app->dirty = false;
+    }
+    SDL_Delay(16);
+    return SDL_APP_CONTINUE;
+}
+
+SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
+    (void)appstate;
+    if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
+    return SDL_APP_CONTINUE;
+}
+
+void SDL_AppQuit(void *appstate, [[maybe_unused]] SDL_AppResult result) {
+    Application *app = appstate;
+    if (!app)          return;
+    if (app->buffer)   free(app->buffer);
+    if (app->lights)   free(app->lights);
+    if (app->texture)  SDL_DestroyTexture(app->texture);
+    if (app->renderer) SDL_DestroyRenderer(app->renderer);
+    if (app->window)   SDL_DestroyWindow(app->window);
+    free(app);
+}
