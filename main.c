@@ -1,4 +1,4 @@
-//std=c23
+// main.c -std=c23
 #include <float.h>
 #include <limits.h>
 #include <math.h>
@@ -147,10 +147,6 @@ bool rt_init_scene(Application *app) {
         .origin  = { .x = 0.0f, .y = 0.0f, .z = 0.0f },
         .look_at = { .x = 0.0f, .y = 0.0f, .z = 1.0f },
     };
-    return true;
-}
-
-bool rt_init_lights(Application *app) {
     app->light_count = 3;
     Light *lights = calloc(app->light_count, sizeof(*lights));
     if (lights) { app->lights = lights; } else { return false;}
@@ -170,9 +166,7 @@ void rt_compute_lighting
             *out_diffuse += l->intensity;
             continue;
         }
-
-        Vec3f L;
-        float light_distance = FLT_MAX;
+        Vec3f L; float light_distance = FLT_MAX;
         if (l->type == LIGHT_POINT) {
             L = la_vec3f_sub(l->position, P);
             light_distance = la_vec3f_length(L);
@@ -183,7 +177,6 @@ void rt_compute_lighting
         }
         float NdotL = la_vec3f_dot(N, L);
         if (NdotL <= 0.0f) continue;
-
         bool is_shadowed = false;
         for (int j = 0; j < app->spheres_count; ++j) {
             float t = rt_intersect_sphere(&app->spheres[j], shadow_origin, L);
@@ -194,7 +187,6 @@ void rt_compute_lighting
         }
         if (is_shadowed) continue;
         *out_diffuse += l->intensity * NdotL;
-
         // below means 2 Mul (N dot L) Sub L;
         Vec3f R = la_vec3f_sub(la_vec3f_scale(N, 2 * NdotL), L);
         R = la_vec3f_normalize(R);
@@ -206,7 +198,7 @@ void rt_compute_lighting
 }
 
 Uint32 rt_trace_ray(const Application *app, Ray ray, int depth) {
-    if (depth <= 0) return 0xFF000000; // 递归太深了，返回黑色，防止栈溢出
+    if (depth <= 0) return 0xFF000000;
     ray.t = FLT_MAX; int target = INT_MAX;
     for (int j = 0; j < app->spheres_count; ++j) {
         float t = rt_intersect_sphere(&app->spheres[j], ray.o, ray.v);
@@ -240,12 +232,10 @@ Uint32 rt_trace_ray(const Application *app, Ray ray, int depth) {
         g_ref = ((refl_color >> 8) & 0xFF);
         b_ref = ((refl_color >> 16) & 0xFF);
     }
-    // 3. 混合本地颜色和反射颜色
-    // 如果 reflectivity 是 0.5，就一半取物体本身颜色，一半取镜面反射颜色
+    // half local, half reflectivity;
     float r_final = r_loc * (1.0f - reflectivity) + r_ref * reflectivity;
     float g_final = g_loc * (1.0f - reflectivity) + g_ref * reflectivity;
     float b_final = b_loc * (1.0f - reflectivity) + b_ref * reflectivity;
-
     return 0xFF000000 | ((Uint8)b_final << 16) | ((Uint8)g_final << 8) | (Uint8)r_final;
 }
 
@@ -276,7 +266,6 @@ SDL_AppResult SDL_AppInit
     if (! scc(      SDL_SetRenderVSync(app->renderer, 1))) { printf("vsync is not enabled\n"); }
     if (! rt_allocate_buffer(app))                          return SDL_APP_FAILURE;
     if (! rt_init_scene(app))                               return SDL_APP_FAILURE;
-    if (!(rt_init_lights(app)))                             return SDL_APP_FAILURE;
     if (!(app->texture  = scp(SDL_CreateTexture(app->renderer,
                         SDL_PIXELFORMAT_ABGR8888,
                         SDL_TEXTUREACCESS_STREAMING,
