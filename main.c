@@ -24,6 +24,7 @@ typedef struct {
     Uint32 color;
     Vec3f      s; // location of Sphere;
     float radius;
+    int specular;
 } Sphere;
 
 typedef enum {
@@ -93,17 +94,20 @@ bool rt_allocate_buffer(Application *app) {
     return true;
 }
 
-float rt_intersect_sphere(const Sphere *sphere, Vec3f dir) {
+float rt_intersect_sphere(const Sphere *sphere, Vec3f origin, Vec3f dir) {
+    Vec3f oc    = la_vec3f_sub(origin, sphere->s);
     float a     = la_vec3f_dot(dir, dir);
-    float b     = -2.0f * la_vec3f_dot(dir, sphere->s);
-    float c     = la_vec3f_dot(sphere->s, sphere->s) - sphere->radius * sphere->radius;
+    float b     = 2.0f * la_vec3f_dot(oc, dir);
+    float c     = la_vec3f_dot(oc, oc) - sphere->radius * sphere->radius;
     float delta = b * b - 4.0f * a * c;
     if (delta < 0.0f) return -1.0f;
     float sq = sqrtf(delta);
     float t1 = (-b - sq) / (2.0f * a);
     float t2 = (-b + sq) / (2.0f * a);
-    if (t2 < 1.0f) return -1.0f;
-    return (t1 >= 1.0f) ? t1 : t2;
+    // if (t2 < 1.0f) return -1.0f;
+    // return (t1 >= 1.0f) ? t1 : t2;
+    if (t2 < 0.001f) return -1.0f; // prevent self-intersection of shadow rays;
+    return (t1 >= 0.001f) ? t1 : t2;
 }
 
 bool rt_init_scene(Application *app) {
@@ -115,21 +119,25 @@ bool rt_init_scene(Application *app) {
         .color  = 0xFF00FF00,
         .radius = 1.8f,
         .s      = { .x = -3.6f, .y = 0.0f, .z = 4.5f },
+        .specular = 50,
     };
     app->spheres[1] = (Sphere) {
-        .color  = 0xFF800080,
+        .color  = 0xFF00FF00,
         .radius = 1.8f,
         .s      = { .x =  3.8f, .y =  0.5f, .z = 4.5f },
+        .specular = 70,
     };
     app->spheres[2] = (Sphere) {
         .color  = 0xFF0000FF,
         .radius = 1.5f,
         .s      = { .x =  0.0f, .y = -1.2f, .z = 2.5f },
+        .specular = 56,
     };
     app->spheres[3] = (Sphere) {
         .color  = 0xFF00FFFF,
         .radius = 1000.0f,
         .s      = { .x = 0.0f, .y = -1001.0f, .z = 0.0f },
+        .specular = 10,
     };
     app->camera = (Camera) {
         .origin  = { .x = 0.0f, .y = 0.0f, .z = 0.0f },
@@ -143,27 +151,54 @@ bool rt_init_lights(Application *app) {
     Light *lights = calloc(app->light_count, sizeof(*lights));
     if (lights) { app->lights = lights; } else { return false;}
     app->lights[0] = (Light) { .type = LIGHT_AMBIENT,     .intensity = 0.2f };
-    app->lights[1] = (Light) { .type = LIGHT_POINT,       .intensity = 0.6f, .position  = { .x = 2.0f, .y = 1.0f, .z = 0.0f} };
+    app->lights[1] = (Light) { .type = LIGHT_POINT,       .intensity = 0.6f, .position  = { .x = 2.0f, .y = 1.0f, .z = 1.0f} };
     app->lights[2] = (Light) { .type = LIGHT_DIRECTIONAL, .intensity = 0.2f, .direction = { .x = 1.0f, .y = 4.0f, .z = 4.0f} };
     return true;
 }
 
-float rt_compute_lighting(const Application *app, Vec3f P, Vec3f N) {
-    float i = 0.0f;
+void rt_compute_lighting
+(const Application *app, Vec3f P, Vec3f N, float shininess, float *out_diffuse, float *out_specular) {
+    *out_diffuse = 0.0f; *out_specular = 0.0f;
+    Vec3f shadow_origin = la_vec3f_add(P, la_vec3f_scale(N, 0.001f));
     for (int k = 0; k < app->light_count; ++k) {
         Light *l = &app->lights[k]; // why use pointer? avoid copy struct;
         if (l->type == LIGHT_AMBIENT) {
-            i += l->intensity;
+            *out_diffuse += l->intensity;
             continue;
         }
-        Vec3f L = (l->type == LIGHT_POINT)
-                ? la_vec3f_sub(l->position, P)
-                : l->direction;
-        L = la_vec3f_normalize(L);
+
+        Vec3f L;
+        float light_distance = FLT_MAX;
+        if (l->type == LIGHT_POINT) {
+            L = la_vec3f_sub(l->position, P);
+            light_distance = la_vec3f_length(L);
+            L = la_vec3f_normalize(L);
+        } else {
+            L = l->direction;
+            L = la_vec3f_normalize(L);
+        }
         float NdotL = la_vec3f_dot(N, L);
-        if (NdotL > 0.0f) i += l->intensity * NdotL;
+        if (NdotL <= 0.0f) continue;
+
+        bool is_shadowed = false;
+        for (int j = 0; j < app->spheres_count; ++j) {
+            float t = rt_intersect_sphere(&app->spheres[j], shadow_origin, L);
+            if (t > 0.0f && t < light_distance) {
+                is_shadowed = true;
+                break;
+            }
+        }
+        if (is_shadowed) continue;
+        *out_diffuse += l->intensity * NdotL;
+
+        // below means 2 Mul (N dot L) Sub L;
+        Vec3f R = la_vec3f_sub(la_vec3f_scale(N, 2 * NdotL), L);
+        R = la_vec3f_normalize(R);
+        Vec3f V = la_vec3f_sub(app->camera.origin, P);
+        V = la_vec3f_normalize(V);
+        float RdotV = la_vec3f_dot(R, V);
+        if (RdotV > 0.0f) *out_specular += l->intensity * powf(RdotV, shininess);
     }
-    return i;
 }
 
 Uint32 rt_shade(Uint32 abgr, float k) {
@@ -181,14 +216,25 @@ Uint32 rt_render_pixel(const Application *app, int x, int y) {
     Ray ray = { .o = app->camera.origin, .v = { .x = u, .y = v, .z = 1.0f } };
     ray.t = FLT_MAX; int target = INT_MAX;
     for (int j = 0; j < app->spheres_count; ++j) {
-        float t = rt_intersect_sphere(&app->spheres[j], ray.v);
+        float t = rt_intersect_sphere(&app->spheres[j],ray.o, ray.v);
         if (t > 0.0f && t < ray.t) { ray.t = t; target = j; }
     }
     if (target == INT_MAX) return 0xFF584D39;
-    Vec3f P = la_vec3f_scale(ray.v, ray.t);
+    Vec3f P = la_vec3f_add(ray.o, la_vec3f_scale(ray.v, ray.t));
+    // Vec3f P = la_vec3f_scale(ray.v, ray.t);
     Vec3f N = la_vec3f_normalize(la_vec3f_sub(P, app->spheres[target].s));
-    float i = rt_compute_lighting(app, P, N);
-    return rt_shade(app->spheres[target].color, i);
+    float diffuse, specular;
+    rt_compute_lighting(app, P, N, app->spheres[target].specular, &diffuse, &specular);
+    Uint32 base_color = app->spheres[target].color;
+    Uint8 r_base = (base_color & 0xFF);
+    Uint8 g_base = ((base_color >> 8) & 0xFF);
+    Uint8 b_base = ((base_color >> 16) & 0xFF);
+
+    specular = fminf(specular, 1.0f);
+    Uint8 r = (Uint8)fminf(r_base * diffuse + 255.0f * specular, 255.0f);
+    Uint8 g = (Uint8)fminf(g_base * diffuse + 255.0f * specular, 255.0f);
+    Uint8 b = (Uint8)fminf(b_base * diffuse + 255.0f * specular, 255.0f);
+    return 0xFF000000 | (b << 16) | (g << 8) | r;
 }
 
 void rt_draw_in_canvas(Application *app) {
