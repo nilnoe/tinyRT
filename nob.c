@@ -8,8 +8,8 @@ int main(int argc, char **argv) {
     Nob_Cmd cmd = {0};
     nob_cmd_append(&cmd, "clang");
     nob_cmd_append(&cmd, "-std=c23", "-Wall", "-Wextra");
-    nob_cmd_append(&cmd, "-I/opt/homebrew/include");
-    nob_cmd_append(&cmd, "main.c");
+    nob_cmd_append(&cmd, "-I/opt/homebrew/include", "-I./include");
+    nob_cmd_append(&cmd, "src/main.c", "src/core.c");
     nob_cmd_append(&cmd, "-L/opt/homebrew/lib");
     nob_cmd_append(&cmd, "-lSDL3");
     nob_cmd_append(&cmd, "-o", "main");

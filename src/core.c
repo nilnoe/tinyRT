@@ -1,54 +1,15 @@
-// main.c -std=c23
-#include <float.h>
-#include <limits.h>
-#include <math.h>
+// core.c -std=c23
 #include <stdio.h>
 #include <stdlib.h>
+#include <float.h>
+#include <math.h>
+#include <limits.h>
 
-#define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
 
 #include "la.h"
 #include "scene.h"
-
-typedef struct {
-    Vec3f o, v; // origin and direction(v) of the ray;
-    float    t;
-} Ray;
-
-typedef struct {
-    SDL_Window              *window;
-    SDL_Renderer          *renderer;
-    SDL_Texture            *texture;
-    Uint32                  *buffer;
-    const Scene              *scene;
-    Camera                   camera;
-    const Sphere           *spheres;
-    int               spheres_count;
-    const Light             *lights;
-    int                 light_count;
-    int window_width, window_height;
-    bool                      dirty;
-} Application;
-
-bool scc(bool code) {
-    //scc means sdl check code, remember only use in sdl functions, avoid redundancy;
-    if (!code) {
-        fprintf(stderr, "Error: %s\n", SDL_GetError());
-        return false;
-    }
-    return true;
-}
-
-void *scp(void *ptr) {
-    //scp means sdl check ptr, remember only use in sdl functions;
-    if (!ptr) {
-        fprintf(stderr, "Error: %s\n", SDL_GetError());
-        return nullptr;
-    }
-    return ptr;
-}
+#include "core.h"
 
 [[nodiscard]] SDL_Window *rt_create_sdl_window() {
     const char *title    = "tinyRT";
@@ -195,58 +156,3 @@ void rt_draw_in_canvas(Application *app) {
     }
 }
 
-SDL_AppResult SDL_AppInit
-(void **appstate, [[maybe_unused]] int argc, [[maybe_unused]] char *argv[]) {
-    Application *app    = calloc(1, sizeof(*app));
-    *appstate           = app;
-    if (! app)                                              return SDL_APP_FAILURE;
-    if (! scc(      SDL_Init(SDL_INIT_VIDEO))) return SDL_APP_FAILURE;
-    if (!(app->window   = rt_create_sdl_window()))          return SDL_APP_FAILURE;
-    if (!(app->renderer = scp(SDL_CreateRenderer(app->window, nullptr)))) return SDL_APP_FAILURE;
-    if (! scc(      SDL_SetRenderVSync(app->renderer, 1))) { printf("vsync is not enabled\n"); }
-    if (! rt_allocate_buffer(app))                          return SDL_APP_FAILURE;
-    if (! rt_init_scene(app))                               return SDL_APP_FAILURE;
-    if (!(app->texture  = scp(SDL_CreateTexture(app->renderer,
-                        SDL_PIXELFORMAT_ABGR8888,
-                        SDL_TEXTUREACCESS_STREAMING,
-                        app->window_width, app->window_height)))) {
-          return SDL_APP_FAILURE;
-    }
-    //remember to turn off below in right time;
-    scc(SDL_SetTextureBlendMode(app->texture, SDL_BLENDMODE_NONE));
-    scc(SDL_SetRenderDrawColor(app->renderer, 112, 128, 146, 255));
-    app->dirty = true;
-    printf("Ok\n");
-    return SDL_APP_CONTINUE;
-}
-
-SDL_AppResult SDL_AppIterate(void *appstate) {
-    Application *app = appstate;
-    if (app->dirty) {
-        scc(SDL_RenderClear(app->renderer));
-        rt_draw_in_canvas(app);
-        scc(SDL_UpdateTexture(app->texture, nullptr,
-                app->buffer, app->window_width * sizeof(Uint32)));
-        scc(SDL_RenderTexture(app->renderer, app->texture, nullptr, nullptr));
-        scc(SDL_RenderPresent(app->renderer));
-        app->dirty = false;
-    }
-    SDL_Delay(16);
-    return SDL_APP_CONTINUE;
-}
-
-SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
-    (void)appstate;
-    if (event->type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
-    return SDL_APP_CONTINUE;
-}
-
-void SDL_AppQuit(void *appstate, [[maybe_unused]] SDL_AppResult result) {
-    Application *app = appstate;
-    if (!app)          return;
-    if (app->buffer)   free(app->buffer);
-    if (app->texture)  SDL_DestroyTexture(app->texture);
-    if (app->renderer) SDL_DestroyRenderer(app->renderer);
-    if (app->window)   SDL_DestroyWindow(app->window);
-    free(app);
-}
