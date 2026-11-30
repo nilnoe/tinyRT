@@ -1,14 +1,4 @@
 // core.c -std=c23
-#include <stdio.h>
-#include <stdlib.h>
-#include <float.h>
-#include <math.h>
-#include <limits.h>
-
-#include <SDL3/SDL.h>
-
-#include "la.h"
-#include "scene.h"
 #include "core.h"
 
 [[nodiscard]] SDL_Window *rt_create_sdl_window() {
