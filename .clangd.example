@@ -1,0 +1,6 @@
+CompileFlags:
+  Add:
+    - -xc
+    - -std=c23
+    - -I/opt/homebrew/include
+    - -I/Users/[username]/path/to/tinyRT/include
